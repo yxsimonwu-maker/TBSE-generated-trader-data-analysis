@@ -2,7 +2,7 @@
 # pylint: skip-file
 
 # General
-sessionLength = 1  # Length of session in seconds.
+sessionLength = 300  # Length of session in seconds (5 minutes).
 virtualSessionLength = 600  # Number of virtual timesteps per sessionLength.
 verbose = False  # Adds additional output for debugging.
 
@@ -51,11 +51,11 @@ demand = {
 }
 
 # For single schedule: using config trader schedule, or command-line trader schedule.
-numTrials = 50
+numTrials = 1
 
 # For multiple schedules: using input csv file. 
 numSchedulesPerRatio = 1  # Number of schedules per ratio of traders in csv file.
-numTrialsPerSchedule = 10  # Number of trails per schedule.
+numTrialsPerSchedule = 1  # Number of trials per schedule.
 symmetric = True  # Should range of supply = range of demand?
 
 

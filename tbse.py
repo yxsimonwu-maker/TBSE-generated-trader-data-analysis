@@ -51,14 +51,34 @@ import sys
 import threading
 import time
 from datetime import datetime
+import traceback
+
 
 import config
 from tbse_customer_orders import customer_orders
 from tbse_exchange import Exchange
 from tbse_trader_agents import TraderGiveaway, TraderShaver, TraderSniper, \
     TraderZic, TraderZip, TraderAa, TraderGdx
+import os
+import random
 
-
+# Optional: allow external control of RNG seed for reproducible runs
+_seed = os.environ.get("TBSE_SEED")
+if _seed is not None:
+    try:
+        _seed_i = int(_seed)
+        random.seed(_seed_i)
+        try:
+            import numpy as np
+            np.random.seed(_seed_i)
+        except ImportError:
+            pass
+        print(f"[TBSE] Using TBSE_SEED={_seed_i}")
+    except ValueError:
+        print(f"[TBSE] Ignoring invalid TBSE_SEED={_seed!r}")
+# Controls overwrite/append for trades.csv within a single program run.
+# First market session overwrites; subsequent sessions append.
+_TAPE_DUMP_MODE = 'w'
 # Adapted from original BSE code
 def trade_stats(expid, traders, dumpfile):
     """dump CSV statistics on exchange data and trader population to file for later analysis
@@ -415,8 +435,11 @@ def market_session(
         thread.join()
 
     # end of an experiment -- dump the tape
-    exchange.tape_dump('transactions.csv', 'a', 'keep')
-
+    # exchange.tape_dump('transactions.csv', 'a', 'keep')
+    # exchange.tape_dump('trades.csv', 'a', 'keep')
+    global _TAPE_DUMP_MODE
+    exchange.tape_dump('trades.csv', _TAPE_DUMP_MODE, 'keep', traders=traders)
+    _TAPE_DUMP_MODE = 'a'
     # write trade_stats for this experiment NB end-of-session summary only
     if len_threads == len(traders) + 2:
         trade_stats(sess_id, traders, tdump)
@@ -647,6 +670,7 @@ if __name__ == "__main__":
                 except Exception as e:  # pylint: disable=broad-except
                     print("Error: Market session failed, trying again.")
                     print(e)
+                    print(traceback.format_exc())
                     trial = trial - 1
                     start_session_event.clear()
                     time.sleep(0.5)

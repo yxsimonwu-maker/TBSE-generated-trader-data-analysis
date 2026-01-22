@@ -4,7 +4,9 @@ Module containing classes for describing a simulated exchange
 Minor adaptions from the original BSE code by Dave Cliff
 """
 import sys
-
+import csv
+import math
+from collections import deque
 from tbse_sys_consts import TBSE_SYS_MIN_PRICE, TBSE_SYS_MAX_PRICE
 
 
@@ -344,17 +346,172 @@ class Exchange(Orderbook):
             return transaction_record, lob
         return None, lob
 
-    def tape_dump(self, file_name, file_mode, tape_mode):
+    # def tape_dump(self, file_name, file_mode, tape_mode):
+    #     """
+    #     Dumps current tape to file
+    #     :param file_name: Name of file to dump tape to
+    #     :param file_mode: mode by which to access file (R / R/W / W)
+    #     :param tape_mode: Should tape be wiped after dump
+    #     """
+    #     with open(file_name, file_mode, encoding="utf-8") as dumpfile:
+    #         for tape_item in self.tape:
+    #             if tape_item['type'] == 'Trade':
+    #                 dumpfile.write(f'{tape_item["t"]}, {tape_item["price"]}\n')
+    #         dumpfile.close()
+    #         if tape_mode == 'wipe':
+    #             self.tape = []
+    # def tape_dump(self, file_name, file_mode, tape_mode):
+    #     import os
+
+    #     write_header = (file_mode.startswith('w') or (not os.path.exists(file_name)) or os.path.getsize(file_name) == 0)
+
+    #     with open(file_name, file_mode, encoding="utf-8") as dumpfile:
+    #         if write_header:
+    #             dumpfile.write("t,price,qty,aggressor,passive,coid,counter\n")
+
+    #         for tape_item in self.tape:
+    #             if tape_item['type'] == 'Trade':
+    #                 dumpfile.write(
+    #                     f'{tape_item["t"]},{tape_item["price"]},{tape_item["qty"]},'
+    #                     f'{tape_item["party2"]},{tape_item["party1"]},{tape_item["coid"]},{tape_item["counter"]}\n'
+    #                 )
+
+    #     if tape_mode == 'wipe':
+    #         self.tape = []
+    def tape_dump(self, dumpfile, filemode, tmode, traders=None):
+        """Dump the tape to CSV.
+
+        - `filemode`: 'w' overwrites (and writes a header), 'a' appends.
+        - `tmode`: if 'wipe', clears the tape after dumping.
+        - Adds *unleaky* features computed only from the trade stream (no future info).
+        - If `traders` (dict tid->Trader) is provided, also writes each party's `ttype`.
         """
-        Dumps current tape to file
-        :param file_name: Name of file to dump tape to
-        :param file_mode: mode by which to access file (R / R/W / W)
-        :param tape_mode: Should tape be wiped after dump
-        """
-        with open(file_name, file_mode, encoding="utf-8") as dumpfile:
-            for tape_item in self.tape:
-                if tape_item['type'] == 'Trade':
-                    dumpfile.write(f'{tape_item["t"]}, {tape_item["price"]}\n')
-            dumpfile.close()
-            if tape_mode == 'wipe':
-                self.tape = []
+
+        header = [
+            't', 'price', 'qty',
+            'aggressor', 'passive', 'coid', 'counter',
+            'aggressor_type', 'passive_type',
+            'aggressor_side', 'signed_qty',
+            'dt', 'dprice', 'logret',
+            'roll_mean_price_5', 'roll_std_price_5',
+            'roll_mean_price_20', 'roll_std_price_20',
+            'roll_vol_5', 'roll_vol_20',
+            'roll_imb_5', 'roll_imb_20',
+            'cum_vol', 'cum_vwap'
+        ]
+
+        def _mean(seq):
+            return (sum(seq) / len(seq)) if seq else ''
+
+        def _std(seq):
+            if not seq:
+                return ''
+            m = sum(seq) / len(seq)
+            return math.sqrt(sum((x - m) * (x - m) for x in seq) / len(seq))
+
+        # rolling windows
+        win_short = 5
+        win_long = 20
+        prices_short = deque(maxlen=win_short)
+        prices_long = deque(maxlen=win_long)
+        vols_short = deque(maxlen=win_short)
+        vols_long = deque(maxlen=win_long)
+        signed_short = deque(maxlen=win_short)
+        signed_long = deque(maxlen=win_long)
+
+        prev_t = None
+        prev_p = None
+        cum_vol = 0
+        cum_pv = 0.0
+
+        with open(dumpfile, filemode, newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            if filemode == 'w':
+                writer.writerow(header)
+
+            for rec in self.tape:
+                # Only compute/write rows for actual trades. The tape also contains Cancel records.
+                if rec.get('type') != 'Trade':
+                    continue
+
+                # tape records are dicts; keep defaults for backwards compatibility
+                t = rec.get('t')
+                p = rec.get('price')
+                qty = rec.get('qty', 1)
+                passive = rec.get('party1', '')
+                aggressor = rec.get('party2', '')
+                coid = rec.get('coid', '')
+                counter = rec.get('counter', '')
+
+                # Guard against malformed trade records
+                if t is None or p is None:
+                    continue
+
+                # infer aggressor side from trader-id prefix (B.. or S..)
+                side = ''
+                signed_qty = 0
+                if isinstance(aggressor, str) and len(aggressor) > 0:
+                    prefix = aggressor[0].upper()
+                    if prefix == 'B':
+                        side = 'B'
+                        signed_qty = qty
+                    elif prefix == 'S':
+                        side = 'S'
+                        signed_qty = -qty
+
+                dt = '' if prev_t is None else (t - prev_t)
+                dprice = '' if prev_p is None else (p - prev_p)
+                logret = ''
+                if prev_p is not None and prev_p > 0 and p > 0:
+                    logret = math.log(p / prev_p)
+
+                prices_short.append(p)
+                prices_long.append(p)
+                vols_short.append(qty)
+                vols_long.append(qty)
+                signed_short.append(signed_qty)
+                signed_long.append(signed_qty)
+
+                rm5 = _mean(prices_short)
+                rs5 = _std(prices_short)
+                rm20 = _mean(prices_long)
+                rs20 = _std(prices_long)
+
+                rv5 = sum(vols_short) if vols_short else ''
+                rv20 = sum(vols_long) if vols_long else ''
+
+                denom5 = sum(abs(x) for x in signed_short) if signed_short else 0
+                denom20 = sum(abs(x) for x in signed_long) if signed_long else 0
+                imb5 = (sum(signed_short) / denom5) if denom5 != 0 else ''
+                imb20 = (sum(signed_long) / denom20) if denom20 != 0 else ''
+
+                cum_vol += qty
+                cum_pv += (p * qty)
+                cum_vwap = (cum_pv / cum_vol) if cum_vol != 0 else ''
+
+                aggr_type = ''
+                pass_type = ''
+                if traders is not None:
+                    if aggressor in traders and hasattr(traders[aggressor], 'ttype'):
+                        aggr_type = traders[aggressor].ttype
+                    if passive in traders and hasattr(traders[passive], 'ttype'):
+                        pass_type = traders[passive].ttype
+
+                writer.writerow([
+                    t, p, qty,
+                    aggressor, passive, coid, counter,
+                    aggr_type, pass_type,
+                    side, signed_qty,
+                    dt, dprice, logret,
+                    rm5, rs5,
+                    rm20, rs20,
+                    rv5, rv20,
+                    imb5, imb20,
+                    cum_vol, cum_vwap
+                ])
+
+                prev_t = t
+                prev_p = p
+
+        if tmode == 'wipe':
+            self.tape = []
