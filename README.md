@@ -1,68 +1,132 @@
-# The Threaded Bristol Stock Exchange (TBSE)
+TBSE-Generated Trader Data Analysis (Trader-Type Classification)
 
-[![Python version: 3.4+](https://img.shields.io/badge/python-3.4+-blue.svg)](https://www.python.org/download/releases/3.4.0/)
-[![](https://img.shields.io/github/issues/MichaelRol/Threaded-Bristol-Stock-Exchange)](https://github.com/MichaelRol/Threaded-Bristol-Stock-Exchange/issues)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+This repository contains the Threaded Bristol Stock Exchange (TBSE) simulator plus my additions for:
+	1.	generating labeled experimental trade logs in batch, and
+	2.	building baseline ML models to classify trader types from behavior (per-trader features) using XGBoost.
 
+Upstream: TBSE by MichaelRol (MIT), an extension of Dave Cliff’s Bristol Stock Exchange (BSE).
+My work: run_batch.py + classification scripts in batch_outputs/.
 
-TBSE is an extension of Dave Cliff's (University of Bristol) [Bristol Stock Exchange (BSE)](https://github.com/davecliff/BristolStockExchange "Bristol Stock Exchange") limit order-book financial exchange simulator. Originally created for my MEng dissertation it has since been used in [Rollins & Cliff (2020)](https://arxiv.org/abs/2009.06905) and [Cliff & Rollins (2020)](https://arxiv.org/abs/2011.14346).
+⸻
 
-TBSE simulates a CDA market where different automated trading algorithms can be compared under a variety of market conditions. The key difference between TBSE and BSE is that TBSE makes use of Python's multi-threading library which allows traders to operate asynchronously of each other and of the exchange, which is a more realistic model of real-world financial exchanges. This allows the execution time of the trading algorithms to have an impact on their performance. 
+What’s included
 
-Also included in this repository is a copy of BSE which has been updated to Python3. A guide to BSE, much of which also applies to TBSE, can be found [here.](https://github.com/davecliff/BristolStockExchange/blob/master/BSEguide1.2e.pdf "BSE Guide")
-## Usage
+TBSE (Upstream)
+TBSE simulates a continuous double auction (CDA) market where different automated trading algorithms can be compared under a variety of market conditions. TBSE uses Python multi-threading so traders operate asynchronously, making execution-time effects matter.
 
-TBSE can be run in three different ways. These are the three different ways to enter the trader schedule. The trader schedule is the number of each type of trader present in the market session. It should be noted that in TBSE the buyer schedule is always equal to the seller schedule, i.e. there are the same number of buyers of each type as there are sellers. So if your schedule is 5 GDX and 5 AA, that means you will have 5 GDX buyers, 5 AA buyers, 5 GDX sellers and 5 AA sellers for a total of 20 traders. There are 6 traders available in TBSE, these are ZIC, ZIP, Giveaway, Shaver, AA, and GDX. The three ways to specify this schedule are:
+Supported trader types in TBSE:
+	•	ZIC, ZIP, GDX, AA, Giveaway (GVWY), Shaver (SHVR)
 
-#### - From the config file:
+My additions (This project)
+Goal: infer trader strategy type from transaction logs (trade tapes) using unleaky behavioral features.
 
-```console
-$ python3 tbse.py
-```
-By entering no command-line arguments TBSE will use the order schedule as it exists in ```config.py```(lines 16-21).
+Added files:
+	•	run_batch.py — batch runner that:
+	•	runs multiple trials per configuration
+	•	sets a unique random seed each run
+	•	saves output to clearly named CSVs in batch_outputs/
+	•	batch_outputs/baseline_typeB.py — 3-class classifier (ZIC / GDX / AA)
+	•	batch_outputs/baseline_typeA.py — binary classifier (AA vs GVWY)
+	•	includes class imbalance handling (scale_pos_weight) and threshold tuning
 
-#### - From the command-line:
+⸻
 
-```console
-$ python3 tbse.py [zic],[zip],[gdx],[aa],[gvwy],[shvr]
-```
-Where each trader name is replaced with the number of that trader you want in the market schedule. For example:
-```console
-$ python3 tbse.py 0,0,5,5,0,0
-```
-will produce a trader schedule with 5 GDX buyers, 5 GDX sellers, 5 AA buyers and 5 AA sellers. You must enter a number for each of the 6 trader types, so put 0 if you do not want a certain trader present in your market session.
+Output data format
+Each trades_*.csv contains one row per executed trade (example columns):
+	•	t, price, qty
+	•	aggressor, passive (trader IDs)
+	•	aggressor_type, passive_type (labels from the simulator)
+	•	microstructure context features (rolling stats, VWAP, imbalance, etc.)
 
-#### - From a CSV file:
+For modeling, I convert trade-level logs into per-trader samples by aggregating a trader’s event history into a feature vector.
 
-```console
-$ python3 tbse.py filename.csv
-```
+⸻
 
-Using a CSV file is the most versatile way to use TBSE as it allows multiple market sessions to be defined using different trader schedules. TBSE will run each row of the CSV file as a separate market session. Each row must contain 6 comma-separated numbers in the order ZIC, ZIP, GDX, AA, Giveaway, Shaver, so 0 should be used if you don't wish a trader to be present in a market session. The following example CSV file will run experiments comparing 5 vs 5 of every possible pair of traders:
+Features (unleaky)
+All features are derived from observed logs only (no access to internal strategy parameters), e.g.:
+	•	aggressiveness: aggressor ratio, buy/sell ratio
+	•	timing: mean/std inter-arrival time, burstiness, trade rate
+	•	order flow: net flow, flow imbalance, per-event normalized flow
+	•	price behavior: mean/std/iqr/min/max, price entropy
+	•	market context sensitivity: deviation from VWAP / rolling mean, volatility & imbalance summaries
 
-```
-5, 5, 0, 0, 0, 0
-5, 0, 5, 0, 0, 0
-5, 0, 0, 5, 0, 0
-5, 0, 0, 0, 5, 0
-5, 0, 0, 0, 0, 5
-0, 5, 5, 0, 0, 0
-0, 5, 0, 5, 0, 0
-0, 5, 0, 0, 5, 0
-0, 5, 0, 0, 0, 5
-0, 0, 5, 5, 0, 0
-0, 0, 5, 0, 5, 0
-0, 0, 5, 0, 0, 5
-0, 0, 0, 5, 5, 0
-0, 0, 0, 5, 0, 5
-0, 0, 0, 0, 5, 5
-```
+⸻
 
-## Config
+Quick start
 
-Market sessions ran in TBSE can be configured by editing ```config.py```. It should be noted that lines 60 onwards are for verifying the content of the configuration file and should not be changed. These lines will alert the user if they have misconfigured TBSE. 
+Requirements
+python3 -m pip install -U pandas numpy scikit-learn xgboost
 
-The comments within the config file should be enough for a user to understand how to configure TBSE, any missing information should be found in the [BSE Guide](https://github.com/davecliff/BristolStockExchange/blob/master/BSEguide1.2e.pdf "BSE Guide") which describes things like the different stepmodes and timemodes available. 
+Run TBSE (Upstream usage)
+TBSE can be run in three ways (schedule = number of each trader type; buyers=sellers):
+	1.	From config.py
+python3 tbse.py
+	2.	From command line (6 integers)
+python3 tbse.py [zic] [zip] [gdx] [aa] [gvwy] [shvr]
+Example:
+python3 tbse.py 0 0 5 5 0 0
+	3.	From a CSV schedule file
+python3 tbse.py filename.csv
 
-## License
-The code is open-sourced via the [MIT](http://opensource.org/licenses/mit-license.php) Licence: see the LICENSE file for full text. 
+⸻
+
+Generate datasets (my pipeline)
+Run 5 trials per configuration; outputs go to batch_outputs/:
+python3 run_batch.py
+
+Example output filename:
+trades_B_mixed_sched_6-0-6-6-0-0__run01__seed123456.csv
+
+⸻
+
+Train classifiers (my pipeline)
+
+3-class (ZIC / GDX / AA)
+python3 batch_outputs/baseline_typeB.py
+
+Binary (AA vs GVWY)
+python3 batch_outputs/baseline_typeA.py
+
+Both scripts print:
+	•	label counts
+	•	classification report
+	•	confusion matrix
+	•	top feature importances
+
+⸻
+
+Reproducibility
+	•	Each run uses a unique seed (TBSE_SEED) and saves to a uniquely named CSV.
+	•	Scripts aggregate across multiple runs and evaluate with a holdout split (default 90/10).
+
+⸻
+
+Recommended .gitignore
+To avoid pushing large generated datasets:
+batch_outputs/*.csv
+trades.csv
+transactions.csv
+pycache/
+*.pyc
+.DS_Store
+
+⸻
+
+Attribution
+This repository includes and extends upstream TBSE code:
+	•	MichaelRol — Threaded Bristol Stock Exchange (TBSE)
+	•	Dave Cliff (University of Bristol) — original Bristol Stock Exchange (BSE)
+
+TBSE has been used in:
+	•	Rollins & Cliff (2020)
+	•	Cliff & Rollins (2020)
+
+My contributions:
+	•	experiment runner: run_batch.py
+	•	trader-type classification baselines: batch_outputs/baseline_typeA.py, batch_outputs/baseline_typeB.py
+
+⸻
+
+License
+Upstream TBSE is released under the MIT License (see LICENSE.md).
+My additions are provided under the same license unless otherwise stated.
